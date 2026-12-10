@@ -3615,7 +3615,7 @@ body.wx-open .wtab svg{transform:rotate(180deg)}`;
     }
     function tick(){
       if (!drag) return;
-      const d = drag, now = performance.now(), dt = Math.min(0.05, (now - d.last) / 1000); d.last = now;
+      const d = drag, now = performance.now(), dt = Math.min(0.05, (now - d.last) / 1000); d.last = now; d.e = FRONT.get(d.o.u) || d.e;   // the island may have remade its model
       bump(d, dt);
       const n = Math.max(1, Math.ceil(dt / 0.008)); for (let i = 0; i < n; i++) step(d, dt / n);
       U.copy(d.hand).sub(d.pos); const len = U.length(); U.normalize();
@@ -3629,13 +3629,19 @@ body.wx-open .wtab svg{transform:rotate(180deg)}`;
     const busy = (i, j, o) => !tiles.has(key(i, j)) || onTile(i, j, o).some(r => !isEdge(r));   // water, or something standing there
     function dragEnd(){
       if (!drag) return; const d = drag; drag = null; cancelAnimationFrame(d.raf); scene.remove(d.line);
-      const [i, j] = tileOf(d.at.x, d.at.z);
+      let [i, j] = tileOf(d.at.x, d.at.z), sx = d.at.x, sz = d.at.z;
+      if (busy(i, j, d.o)){                                           // not here: the nearest free square, if there is one close by
+        let best = null, bd = 2.2 * T;
+        for (const k of tiles.keys()){ const [a, b] = k.split(',').map(Number); if (busy(a, b, d.o)) continue;
+          const [cx, cz] = center(a, b), qx = Math.max(cx - T * 0.45, Math.min(cx + T * 0.45, d.at.x)), qz = Math.max(cz - T * 0.45, Math.min(cz + T * 0.45, d.at.z)), dd = Math.hypot(qx - d.at.x, qz - d.at.z);
+          if (dd < bd){ bd = dd; best = [a, b, qx, qz]; } }
+        if (best) [i, j, sx, sz] = best; }
       if (busy(i, j, d.o)){                                           // over the water or something else: back where it was
         d.e.g.quaternion.copy(d.q0); d.e.sg.quaternion.copy(d.q0); d.e.g.position.copy(d.home); d.e.sg.position.copy(d.sgHome); aimShadows();
         CAT.chase(null); CAT.goPlay('i' + d.o.u); return; }
       const v = d.pos.clone().sub(d.prev).multiplyScalar(1 / 0.008);  // it keeps a little of its swing
       roll = {o: d.o, e: d.e, q0: d.q0, spin: new THREE.Quaternion(), ball: d.o.id !== 'fish', rad: d.rad, floor: d.home.y,
-        pos: new THREE.Vector3(d.at.x, d.home.y, d.at.z), y: Math.max(0, d.at.y - d.home.y), vy: 0, vel: new THREE.Vector2(v.x, v.z).multiplyScalar(0.35),
+        pos: new THREE.Vector3(sx, d.home.y, sz), y: Math.max(0, d.at.y - d.home.y), vy: 0, vel: new THREE.Vector2(v.x, v.z).multiplyScalar(0.35),
         until: performance.now() + 7000 + Math.random() * 3000, lands: undefined, last: performance.now(), raf: 0, settle: null};
       rollTick();
     }
@@ -3649,7 +3655,7 @@ body.wx-open .wtab svg{transform:rotate(180deg)}`;
     }
     function rollTick(){
       if (!roll) return;
-      const r = roll, now = performance.now(), dt = Math.min(0.05, (now - r.last) / 1000); r.last = now;
+      const r = roll, now = performance.now(), dt = Math.min(0.05, (now - r.last) / 1000); r.last = now; r.e = FRONT.get(r.o.u) || r.e;
       if (r.settle){                                                  // gliding onto the middle of its square
         r.settle.t = Math.min(1, r.settle.t + dt / 0.4); r.pos.lerpVectors(r.settle.a, r.settle.b, r.settle.t); r.spin.slerp(new THREE.Quaternion(), r.settle.t * 0.5); place(r);
         if (r.settle.t >= 1) return endRoll(false);
@@ -3670,14 +3676,15 @@ body.wx-open .wtab svg{transform:rotate(180deg)}`;
       place(r);
       if (!r.settle) CAT.chase(TOY.set(r.pos.x, r.floor + r.y, r.pos.z));   // the cat keeps after it
       if (now > r.until && sp < 0.08 && r.y === 0){                    // play's over: it settles on the square it stopped on
-        const [ti, tj] = tileOf(r.pos.x, r.pos.z); r.o.i = ti; r.o.j = tj; const [cx, cz] = center(ti, tj);
-        r.settle = {a: r.pos.clone(), b: new THREE.Vector3(cx, r.floor, cz), t: 0}; CAT.chase(null); }
+        const [ti, tj] = tileOf(r.pos.x, r.pos.z), [cx, cz] = center(ti, tj);
+        r.settle = {a: r.pos.clone(), b: new THREE.Vector3(cx, r.floor, cz), t: 0, i: ti, j: tj}; CAT.chase(null); }
       r.raf = requestAnimationFrame(rollTick);
     }
     function endRoll(now){                                            // now: picked up again mid-roll
       const r = roll; if (!r) return; roll = null; cancelAnimationFrame(r.raf);
       if (now){ const [ti, tj] = tileOf(r.pos.x, r.pos.z); if (!busy(ti, tj, r.o)){ r.o.i = ti; r.o.j = tj; } CAT.chase(null); }
-      r.e.g.quaternion.copy(r.q0); r.e.sg.quaternion.copy(r.q0); const [cx, cz] = center(r.o.i, r.o.j); r.e.g.position.set(cx, r.floor, cz); r.e.sg.position.set(cx, r.floor, cz);
+      else if (r.settle){ r.o.i = r.settle.i; r.o.j = r.settle.j; }
+      r.e = FRONT.get(r.o.u) || r.e; r.e.g.quaternion.copy(r.q0); r.e.sg.quaternion.copy(r.q0); const [cx, cz] = center(r.o.i, r.o.j); r.e.g.position.set(cx, r.floor, cz); r.e.sg.position.set(cx, r.floor, cz);
       rebuildItems(); rebuildGraph(); save(); aimShadows();
       const p = CAT.where(); if (!now && p && Math.hypot(p[0] - cx, p[1] - cz) < 1.1) CAT.goPlay('i' + r.o.u);   // too close: it steps aside, beside the yarn
     }
